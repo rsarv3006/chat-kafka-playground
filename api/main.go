@@ -5,51 +5,41 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/go-fuego/fuego"
+	"github.com/gofiber/fiber/v3"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"log"
 )
 
-type MyInput struct {
-	Name string `json:"name" validate:"required"`
-}
-
-type MyOutput struct {
-	Message string `json:"message"`
-}
-
 func main() {
-	s := fuego.NewServer()
+	// Initialize a new Fiber app
+	app := fiber.New()
 
-	fuego.Post(s, "/text", myController)
-
-	s.Run()
-}
-
-func myController(c fuego.ContextWithBody[MyInput]) (*MyOutput, error) {
-	body, err := c.Body()
-	if err != nil {
-		return nil, err
-	}
-
-	produceMessage()
-
-	return &MyOutput{Message: "Hello, " + body.Name}, nil
-}
-
-func produceMessage() {
-	seeds := []string{"localhost:9092"}
-	// One client can both produce and consume!
-	// Consuming can either be direct (no consumer group), or through a group. Below, we use a group.
-	cl, err := kgo.NewClient(
-		kgo.SeedBrokers(seeds...),
-		kgo.ConsumerGroup("my-group"),
-		kgo.ConsumeTopics("my-topic"),
-	)
+	cl, err := createKafkaClient()
 	if err != nil {
 		panic(err)
 	}
 	defer cl.Close()
+	defer cl.Close()
 
+	app.Post("/text", func(c fiber.Ctx) error {
+		produceMessage(cl)
+		return c.SendString("Hello, World 👋!")
+	})
+
+	log.Fatal(app.Listen(":9999", fiber.ListenConfig{EnablePrefork: true}))
+
+}
+
+func createKafkaClient() (*kgo.Client, error) {
+	seeds := []string{"localhost:9092"}
+	// One client can both produce and consume!
+	// Consuming can either be direct (no consumer group), or through a group. Below, we use a group.
+	return kgo.NewClient(
+		kgo.SeedBrokers(seeds...),
+	)
+}
+
+func produceMessage(cl *kgo.Client) {
 	ctx := context.Background()
 
 	// 1.) Producing a message
@@ -57,7 +47,7 @@ func produceMessage() {
 	// to allow for synchronous or asynchronous production.
 	var wg sync.WaitGroup
 	wg.Add(1)
-	record := &kgo.Record{Topic: "foo", Value: []byte("bar")}
+	record := &kgo.Record{Topic: "my-topic", Value: []byte("bar")}
 	cl.Produce(ctx, record, func(_ *kgo.Record, err error) {
 		defer wg.Done()
 		if err != nil {
