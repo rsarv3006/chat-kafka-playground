@@ -1,64 +1,66 @@
 package main
 
 import (
-	"context"
+	"api/kafka"
+	"api/model"
 	"fmt"
-	"sync"
+	"log"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/twmb/franz-go/pkg/kgo"
-	"log"
 )
 
+type ErrorResponse struct {
+	Error   string `json:"error"`
+	Details string `json:"details,omitempty"`
+}
+
 func main() {
-	// Initialize a new Fiber app
 	app := fiber.New()
 
-	cl, err := createKafkaClient()
+	cl, err := kafka.CreateKafkaClient()
 	if err != nil {
-		panic(err)
+		panic(fmt.Sprintf("failed to create kafka client: %v", err))
 	}
 	defer cl.Close()
-	defer cl.Close()
 
-	app.Post("/text", func(c fiber.Ctx) error {
-		produceMessage(cl)
-		return c.SendString("Hello, World 👋!")
+	app.Post("/intake", func(c fiber.Ctx) error {
+		patientIntakeReq := new(model.PatientIntakeRequest)
+		if err := c.Bind().All(patientIntakeReq); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
+				Error:   "invalid json",
+				Details: err.Error(),
+			})
+		}
+
+		if err := model.ValidatePatientIntakeRequest(*patientIntakeReq); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
+				Error:   "validation failed",
+				Details: err.Error(),
+			})
+		}
+
+		eventID := generateEventID()
+		record, err := kafka.ProduceMessage(cl, *patientIntakeReq, eventID)
+		if err != nil {
+			log.Printf("produce error: %v", err)
+			return c.Status(fiber.StatusServiceUnavailable).JSON(ErrorResponse{
+				Error:   "kafka produce failed",
+				Details: err.Error(),
+			})
+		}
+
+		return c.Status(fiber.StatusCreated).JSON(model.PatientIntakeResponse{
+			EventID:   eventID,
+			Status:    "accepted",
+			Topic:     record.Topic,
+			Timestamp: time.Now().UTC().Format(time.RFC3339),
+		})
 	})
 
 	log.Fatal(app.Listen(":9999", fiber.ListenConfig{EnablePrefork: true}))
-
 }
 
-func createKafkaClient() (*kgo.Client, error) {
-	seeds := []string{"localhost:9092"}
-	// One client can both produce and consume!
-	// Consuming can either be direct (no consumer group), or through a group. Below, we use a group.
-	return kgo.NewClient(
-		kgo.SeedBrokers(seeds...),
-	)
-}
-
-func produceMessage(cl *kgo.Client) {
-	ctx := context.Background()
-
-	// 1.) Producing a message
-	// All record production goes through Produce, and the callback can be used
-	// to allow for synchronous or asynchronous production.
-	var wg sync.WaitGroup
-	wg.Add(1)
-	record := &kgo.Record{Topic: "my-topic", Value: []byte("bar")}
-	cl.Produce(ctx, record, func(_ *kgo.Record, err error) {
-		defer wg.Done()
-		if err != nil {
-			fmt.Printf("record had a produce error: %v\n", err)
-		}
-
-	})
-	wg.Wait()
-
-	// Alternatively, ProduceSync exists to synchronously produce a batch of records.
-	// if err := cl.ProduceSync(ctx, record).FirstErr(); err != nil {
-	// fmt.Printf("record had a produce error while synchronously producing: %v\n", err)
-	// }
+func generateEventID() string {
+	return fmt.Sprintf("evt-%d", time.Now().UnixNano())
 }

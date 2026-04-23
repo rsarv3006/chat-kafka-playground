@@ -1,0 +1,16 @@
+###
+POST http://localhost:9999/intake
+Content-Type: application/json
+
+{
+    "patientId": "P12345",
+    "firstName": "John",
+    "lastName": "Doe",
+    "dateOfBirth": "1990-01-01",
+    "gender": "m",
+    "reasonForVisit": "Checkup",
+    "symptoms": ["cough"],
+    "allergies": ["none"],
+    "medications": [],
+    "source": "portal"
+}
